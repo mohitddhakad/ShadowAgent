@@ -132,7 +132,7 @@ class CyberDefenseEnv(gym.Env):
         obs[9] = 1.0 if self.honeypot_tripped else 0.0
 
         # Index 10: Normalized attack phase (1=0.25, 2=0.50, 3=0.75, 4=1.0)
-        obs[10] = float(self.current_phase) / 4.0
+        obs[10] = float(min(self.current_phase, 4)) / 4.0
 
         return obs
 
@@ -187,12 +187,18 @@ class CyberDefenseEnv(gym.Env):
         else:  # Phase 4
             red_target = "db-1"
 
-        # Base probability of attack success
+        # Base probability of attack success (modulated by topological containment)
         prob_success = 0.70
         if red_target == "honeypot-1":
             prob_success = 0.90
         elif self.node_states.get(red_target) == "isolated":
-            prob_success = 0.0  # Cannot compromise an isolated node
+            prob_success = 0.0  # Cannot compromise an already isolated node
+        elif self.current_phase == 1 and self.node_states.get("firewall-1") == "isolated":
+            prob_success = 0.0  # Perimeter block prevents ingress
+        elif self.current_phase == 2 and self.node_states.get("identity-1") == "isolated":
+            prob_success = 0.0  # Frozen identity tokens block lateral pivot to app server
+        elif self.current_phase == 4 and self.node_states.get("app-1") == "isolated":
+            prob_success = 0.0  # Isolated application server severs lateral path to database
 
         attack_success = (self._rng.random() < prob_success) if prob_success > 0 else False
 
@@ -216,7 +222,7 @@ class CyberDefenseEnv(gym.Env):
             current_target_state = self.node_states.get(target_node, "clean")
 
             if current_target_state in ("compromised", "suspicious"):
-                # Effective containment
+                # Effective containment of compromised or suspicious asset
                 self.node_states[target_node] = "isolated"
                 self.attacks_blocked += 1
                 reward += 8.0
@@ -225,8 +231,13 @@ class CyberDefenseEnv(gym.Env):
                 self.node_states[target_node] = "isolated"
                 self.attacks_blocked += 1
                 reward += 8.0
+            elif target_node == "firewall-1" and self.current_phase == 1:
+                # Timely perimeter block deployed against ingress phase
+                self.node_states["firewall-1"] = "isolated"
+                self.attacks_blocked += 1
+                reward += 8.0
             elif current_target_state == "clean":
-                # False positive / premature isolation of a clean node
+                # False positive / premature isolation of an uncompromised internal node
                 self.node_states[target_node] = "isolated"
                 self.false_isolations += 1
                 reward -= 2.0

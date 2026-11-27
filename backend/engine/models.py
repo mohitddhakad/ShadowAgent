@@ -192,6 +192,8 @@ class AnalyticsSummary(BaseModel):
 
 
 class RLTrainRequest(BaseModel):
-    total_timesteps: int = Field(default=5000, ge=1000, le=50000, description="PPO training timesteps")
-    seed:            int = Field(default=42, description="Random seed for deterministic training")
+    total_timesteps: int   = Field(default=5000, ge=100, le=100000, description="PPO training timesteps")
+    seed:            int   = Field(default=42, description="Random seed for deterministic training")
+    eval_episodes:   int   = Field(default=20, ge=1, le=100, description="Number of evaluation episodes after training")
+    learning_rate:   float = Field(default=0.001, ge=0.00001, le=0.1, description="PPO learning rate")
 

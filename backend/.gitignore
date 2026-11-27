@@ -8,3 +8,4 @@ __pycache__/
 *.zip
 models/
 rl/models/
+rl/evaluations/

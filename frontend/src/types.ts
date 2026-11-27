@@ -224,16 +224,139 @@ export interface AgentBenchmarkMetrics {
   avg_false_isolations: number;
 }
 
+/** Full Phase 4 per-defender metric block returned by /rl/evaluate/phase4 */
+export interface Phase4DefenderMetrics {
+  episodes_evaluated: number;
+  mean_episode_reward: number;
+  std_episode_reward: number;
+  attack_containment_rate: number;
+  critical_asset_breach_rate: number;
+  attack_detection_rate: number;
+  false_positive_rate: number;
+  avg_actions_per_episode: number;
+  mean_inference_latency_ms: number;
+  // backward-compat
+  data_protection_rate: number;
+  avg_attacks_blocked: number;
+  avg_false_isolations: number;
+  _raw?: {
+    total_attacks_blocked: number;
+    total_threats_generated: number;
+    total_false_isolations: number;
+    total_non_passive_interventions: number;
+    data_protected_episodes: number;
+    data_breached_episodes: number;
+  };
+}
+
+export interface Phase4ComparisonRow {
+  defender: string;
+  policy_type: string;
+  mean_episode_reward: number;
+  std_episode_reward: number;
+  attack_containment_rate: number;
+  critical_asset_breach_rate: number;
+  attack_detection_rate: number;
+  false_positive_rate: number;
+  avg_actions_per_episode: number;
+  mean_inference_latency_ms: number;
+}
+
+export interface Phase4EvaluationConfig {
+  n_episodes_per_defender: number;
+  seed_range: string;
+  evaluation_seed_base: number;
+  ppo_deterministic: boolean;
+}
+
+export interface Phase4Report {
+  id?: string;
+  phase: string;
+  started_at: string;
+  duration_seconds: number;
+  evaluation_config: Phase4EvaluationConfig;
+  comparison_table: Phase4ComparisonRow[];
+  detailed_results: {
+    rule_based_baseline: Phase4DefenderMetrics | null;
+    random_baseline: Phase4DefenderMetrics | null;
+    rl_trained_agent: Phase4DefenderMetrics | null;
+  };
+  rl_model_loaded: boolean;
+  rl_error?: string | null;
+}
+
+export interface RLEvaluationSummary {
+  id: string;
+  training_run_id?: string | null;
+  phase: string;
+  n_episodes: number;
+  evaluation_config: Phase4EvaluationConfig;
+  rl_model_loaded: boolean;
+  duration_seconds: number;
+  started_at: string;
+}
+
+export interface RLTrainingRunSummary {
+  id: string;
+  algorithm: string;
+  policy_type: string;
+  total_timesteps: number;
+  seed: number;
+  hyperparameters: Record<string, unknown>;
+  training_progress: TrainProgressSummary;
+  saved_artifact: string;
+  duration_seconds: number;
+  status: string;
+  error_message?: string | null;
+  metadata: Record<string, unknown>;
+  started_at: string;
+  completed_at?: string;
+}
+
+export interface TrainProgressSummary {
+  total_episodes: number;
+  mean_episode_reward: number;
+  std_episode_reward: number;
+  recent_20_mean_reward: number;
+  mean_episode_length: number;
+  data_protection_success_rate: number;
+}
+
+export interface TrainResponse {
+  status: string;
+  algorithm: string;
+  policy_type: string;
+  total_timesteps: number;
+  seed: number;
+  saved_path: string;
+  started_at: string;
+  completed_at: string;
+  duration_seconds: number;
+  training_progress: TrainProgressSummary;
+  evaluation: RLEvaluationBenchmark;
+  storage_type: string;
+  metadata_saved: boolean;
+}
+
+export interface RLStatusModelDetails {
+  file: string;
+  size_kb: number;
+  last_modified: string;
+  total_timesteps?: number;
+  seed?: number;
+  completed_at?: string;
+  storage_type?: string;
+}
+
 export interface RLStatus {
   status: string;
   framework: string;
   algorithm: string;
   model_trained: boolean;
-  model_details?: {
-    file: string;
-    size_kb: number;
-    last_modified: string;
-  };
+  model_loaded?: boolean;
+  model_load_error?: string | null;
+  model_details?: RLStatusModelDetails;
+  metadata?: Record<string, unknown> | null;
   environment_spec: {
     observation_space: string;
     observation_description: string[];

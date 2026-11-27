@@ -38,7 +38,9 @@ from persistence import (
 from rl import (
     train_ppo_agent,
     evaluate_policy_against_baseline,
+    run_phase4_evaluation,
     get_rl_status as rl_status_probe,
+    EVAL_SEED_BASE,
 )
 
 
@@ -162,6 +164,11 @@ def root():
             "GET /rl/status",
             "POST /rl/train",
             "POST /rl/evaluate",
+            "POST /rl/evaluate/phase4",
+            "GET /rl/evaluations",
+            "GET /rl/evaluations/{eval_id}",
+            "GET /rl/training-runs",
+            "GET /rl/training-runs/{run_id}",
         ],
     }
 
@@ -430,21 +437,121 @@ def get_rl():
 def train_rl(req: Optional[RLTrainRequest] = None):
     """
     Train a Stable-Baselines3 PPO agent on the CyberDefenseEnv.
-    Saves model weights locally (never committed to Git) and returns an
-    empirical evaluation against the heuristic rule-based baseline.
+    Saves model weights locally and returns an empirical evaluation
+    against the heuristic rule-based baseline.
     """
     if req is None:
         req = RLTrainRequest()
-    return train_ppo_agent(total_timesteps=req.total_timesteps, seed=req.seed)
+    try:
+        return train_ppo_agent(
+            total_timesteps=req.total_timesteps,
+            seed=req.seed,
+            eval_episodes=getattr(req, "eval_episodes", 20),
+            learning_rate=getattr(req, "learning_rate", 0.001),
+        )
+    except Exception as exc:
+        logger.error("[RL API] Training failed: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Reinforcement learning training failed: {str(exc)}",
+        )
 
 
 @app.post("/rl/evaluate", tags=["rl"])
-def evaluate_rl(n_episodes: int = 25):
+def evaluate_rl(n_episodes: int = 100, seed_offset: int = EVAL_SEED_BASE):
     """
     Empirically evaluate the trained RL agent against the Rule-Based Defender
     and Random Baseline under identical seeded conditions.
+
+    Args:
+        n_episodes   : Number of evaluation episodes per defender. Default 100.
+        seed_offset  : Base seed for the evaluation block.
+                       Default 90_000 ensures disjoint separation from training seeds.
     """
-    return evaluate_policy_against_baseline(n_episodes=n_episodes)
+    return evaluate_policy_against_baseline(n_episodes=n_episodes, seed_offset=seed_offset)
+
+
+@app.post("/rl/evaluate/phase4", tags=["rl"])
+def evaluate_rl_phase4(n_episodes: int = 100, seed_offset: int = EVAL_SEED_BASE):
+    """
+    Phase 4 fair comparative evaluation of all three defenders.
+
+    Evaluates Rule-Based Defender, Random Defender, and Trained PPO Defender
+    across the same n_episodes seeded scenarios. Returns a structured report
+    with a comparison table, detailed per-defender metrics, and raw counts.
+
+    Metrics computed for every defender:
+      - mean_episode_reward, std_episode_reward
+      - attack_containment_rate      (episodes with >=1 blocked / total)
+      - critical_asset_breach_rate   (episodes with breach / total)
+      - attack_detection_rate        (blocked / threats generated)
+      - false_positive_rate          (false isolations / non-passive interventions)
+      - avg_actions_per_episode      (mean episode length in steps)
+      - mean_inference_latency_ms    (mean per-step predict() latency)
+
+    PPO is evaluated with deterministic=True (no exploration).
+
+    Args:
+        n_episodes   : Number of evaluation episodes per defender. Default 100.
+        seed_offset  : Base seed for evaluation block. Default 90_000.
+    """
+    try:
+        return run_phase4_evaluation(n_episodes=n_episodes, seed_offset=seed_offset)
+    except Exception as exc:
+        logger.error("[RL Phase4] Evaluation failed: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Phase 4 evaluation failed: {str(exc)}",
+        )
+
+
+@app.get("/rl/evaluations", tags=["rl"])
+def list_rl_evaluations(limit: int = 20):
+    """
+    Retrieve persisted RL comparative evaluation summaries.
+    Returns chronologically ordered summaries from Supabase (or in-memory fallback).
+    """
+    repo = get_repository()
+    return repo.list_rl_evaluations(limit=limit)
+
+
+@app.get("/rl/evaluations/{eval_id}", tags=["rl"])
+def get_rl_evaluation(eval_id: str):
+    """
+    Retrieve full details of a specific persisted RL comparative evaluation report.
+    """
+    repo = get_repository()
+    data = repo.get_rl_evaluation(eval_id)
+    if not data:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"RL Evaluation report '{eval_id}' not found.",
+        )
+    return data
+
+
+@app.get("/rl/training-runs", tags=["rl"])
+def list_rl_training_runs(limit: int = 20):
+    """
+    Retrieve persisted RL training runs and hyperparameters history.
+    """
+    repo = get_repository()
+    return repo.list_rl_training_runs(limit=limit)
+
+
+@app.get("/rl/training-runs/{run_id}", tags=["rl"])
+def get_rl_training_run(run_id: str):
+    """
+    Retrieve full metadata for a specific persisted training run.
+    """
+    repo = get_repository()
+    data = repo.get_rl_training_run(run_id)
+    if not data:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"RL Training run '{run_id}' not found.",
+        )
+    return data
 
 
 @app.get("/runs", response_model=list[RunSummary], tags=["history"])

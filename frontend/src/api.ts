@@ -11,6 +11,10 @@ import type {
   ComparisonResult,
   RLStatus,
   RLEvaluationBenchmark,
+  TrainResponse,
+  Phase4Report,
+  RLEvaluationSummary,
+  RLTrainingRunSummary,
 } from './types';
 
 // Configurable base URL: defaults to 127.0.0.1:8000 as specified
@@ -73,14 +77,7 @@ export const api = {
     }),
   getRLStatus: () => request<RLStatus>('/rl/status'),
   trainRL: (req?: { total_timesteps?: number; seed?: number }) =>
-    request<{
-      status: string;
-      algorithm: string;
-      total_timesteps: number;
-      seed: number;
-      saved_path: string;
-      evaluation: RLEvaluationBenchmark;
-    }>('/rl/train', {
+    request<TrainResponse>('/rl/train', {
       method: 'POST',
       body: req ? JSON.stringify(req) : undefined,
     }),
@@ -88,4 +85,16 @@ export const api = {
     request<RLEvaluationBenchmark>(`/rl/evaluate?n_episodes=${nEpisodes}`, {
       method: 'POST',
     }),
+  evaluatePhase4: (nEpisodes: number = 100) =>
+    request<Phase4Report>(`/rl/evaluate/phase4?n_episodes=${nEpisodes}`, {
+      method: 'POST',
+    }),
+  listRLEvaluations: (limit: number = 20) =>
+    request<RLEvaluationSummary[]>(`/rl/evaluations?limit=${limit}`),
+  getRLEvaluation: (id: string) =>
+    request<Phase4Report>(`/rl/evaluations/${id}`),
+  listRLTrainingRuns: (limit: number = 20) =>
+    request<RLTrainingRunSummary[]>(`/rl/training-runs?limit=${limit}`),
+  getRLTrainingRun: (id: string) =>
+    request<RLTrainingRunSummary>(`/rl/training-runs/${id}`),
 };

@@ -76,6 +76,43 @@ class SimulationRepository(ABC):
         """Retrieve full details of a run, including nodes and events."""
         pass
 
+    # ── RL Lifecycle Persistence ──────────────────────────────────────────────
+
+    @abstractmethod
+    def save_rl_training_run(self, data: Dict[str, Any]) -> bool:
+        """Persist RL training run metadata and progress summary."""
+        pass
+
+    @abstractmethod
+    def list_rl_training_runs(self, limit: int = 20) -> List[Dict[str, Any]]:
+        """Retrieve recent RL training runs ordered by started_at DESC."""
+        pass
+
+    @abstractmethod
+    def get_rl_training_run(self, run_id: str) -> Optional[Dict[str, Any]]:
+        """Retrieve full details of a specific training run."""
+        pass
+
+    @abstractmethod
+    def get_latest_rl_training_run(self) -> Optional[Dict[str, Any]]:
+        """Retrieve the most recent RL training run."""
+        pass
+
+    @abstractmethod
+    def save_rl_evaluation(self, data: Dict[str, Any]) -> bool:
+        """Persist comparative evaluation report."""
+        pass
+
+    @abstractmethod
+    def list_rl_evaluations(self, limit: int = 20) -> List[Dict[str, Any]]:
+        """Retrieve recent RL evaluation summaries ordered by started_at DESC."""
+        pass
+
+    @abstractmethod
+    def get_rl_evaluation(self, eval_id: str) -> Optional[Dict[str, Any]]:
+        """Retrieve a specific evaluation report by ID."""
+        pass
+
 
 # ── Supabase Implementation ──────────────────────────────────────────────────
 
@@ -325,6 +362,133 @@ class SupabaseRepository(SimulationRepository):
             logger.error("[SupabaseRepository] get_run failed: %s", type(exc).__name__)
             return self._memory_backup.get_run(run_id)
 
+    # ── RL Lifecycle Persistence (Supabase) ───────────────────────────────────
+
+    def save_rl_training_run(self, data: Dict[str, Any]) -> bool:
+        """Persist RL training run metadata to Supabase public.rl_training_runs."""
+        self._memory_backup.save_rl_training_run(data)
+        try:
+            payload = {
+                "id": str(data.get("id")),
+                "algorithm": str(data.get("algorithm", "PPO (Proximal Policy Optimization)")),
+                "policy_type": str(data.get("policy_type", "MlpPolicy")),
+                "total_timesteps": int(data.get("total_timesteps", 0)),
+                "seed": int(data.get("seed", 42)),
+                "hyperparameters": data.get("hyperparameters") or {},
+                "training_progress": data.get("training_progress") or {},
+                "saved_artifact": str(data.get("saved_artifact", "ppo_defense.zip")),
+                "duration_seconds": float(data.get("duration_seconds", 0.0)) if data.get("duration_seconds") is not None else None,
+                "status": str(data.get("status", "completed")),
+                "error_message": data.get("error_message"),
+                "metadata": data.get("metadata") or {},
+                "started_at": data.get("started_at") or datetime.now(timezone.utc).isoformat(),
+                "completed_at": data.get("completed_at"),
+            }
+            self.client.table("rl_training_runs").upsert(payload, on_conflict="id").execute()
+            return True
+        except Exception as exc:
+            logger.error("[SupabaseRepository] save_rl_training_run failed: %s", type(exc).__name__)
+            return False
+
+    def list_rl_training_runs(self, limit: int = 20) -> List[Dict[str, Any]]:
+        """Retrieve recent RL training runs from Supabase."""
+        try:
+            resp = (
+                self.client.table("rl_training_runs")
+                .select("*")
+                .order("started_at", desc=True)
+                .limit(limit)
+                .execute()
+            )
+            data = resp.data or []
+            if not data and self._memory_backup.rl_training_runs:
+                return self._memory_backup.list_rl_training_runs(limit)
+            return data
+        except Exception as exc:
+            logger.error("[SupabaseRepository] list_rl_training_runs failed: %s", type(exc).__name__)
+            return self._memory_backup.list_rl_training_runs(limit)
+
+    def get_rl_training_run(self, run_id: str) -> Optional[Dict[str, Any]]:
+        """Retrieve a specific training run from Supabase."""
+        try:
+            resp = self.client.table("rl_training_runs").select("*").eq("id", run_id).limit(1).execute()
+            if resp.data:
+                return resp.data[0]
+            return self._memory_backup.get_rl_training_run(run_id)
+        except Exception as exc:
+            logger.error("[SupabaseRepository] get_rl_training_run failed: %s", type(exc).__name__)
+            return self._memory_backup.get_rl_training_run(run_id)
+
+    def get_latest_rl_training_run(self) -> Optional[Dict[str, Any]]:
+        """Retrieve the most recent RL training run from Supabase."""
+        try:
+            resp = (
+                self.client.table("rl_training_runs")
+                .select("*")
+                .order("started_at", desc=True)
+                .limit(1)
+                .execute()
+            )
+            if resp.data:
+                return resp.data[0]
+            return self._memory_backup.get_latest_rl_training_run()
+        except Exception as exc:
+            logger.error("[SupabaseRepository] get_latest_rl_training_run failed: %s", type(exc).__name__)
+            return self._memory_backup.get_latest_rl_training_run()
+
+    def save_rl_evaluation(self, data: Dict[str, Any]) -> bool:
+        """Persist comparative evaluation report to Supabase public.rl_evaluations."""
+        self._memory_backup.save_rl_evaluation(data)
+        try:
+            eval_config = data.get("evaluation_config") or {}
+            payload = {
+                "id": str(data.get("id")),
+                "training_run_id": str(data.get("training_run_id")) if data.get("training_run_id") else None,
+                "phase": str(data.get("phase", "Phase 4 — Fair Comparative Evaluation")),
+                "n_episodes": int(eval_config.get("n_episodes_per_defender") or data.get("n_episodes", 100)),
+                "evaluation_config": eval_config,
+                "comparison_table": data.get("comparison_table") or [],
+                "detailed_results": data.get("detailed_results") or {},
+                "rl_model_loaded": bool(data.get("rl_model_loaded", True)),
+                "rl_error": data.get("rl_error"),
+                "duration_seconds": float(data.get("duration_seconds", 0.0)) if data.get("duration_seconds") is not None else None,
+                "started_at": data.get("started_at") or datetime.now(timezone.utc).isoformat(),
+            }
+            self.client.table("rl_evaluations").upsert(payload, on_conflict="id").execute()
+            return True
+        except Exception as exc:
+            logger.error("[SupabaseRepository] save_rl_evaluation failed: %s", type(exc).__name__)
+            return False
+
+    def list_rl_evaluations(self, limit: int = 20) -> List[Dict[str, Any]]:
+        """Retrieve recent RL evaluation summaries from Supabase."""
+        try:
+            resp = (
+                self.client.table("rl_evaluations")
+                .select("id,training_run_id,phase,n_episodes,evaluation_config,rl_model_loaded,duration_seconds,started_at")
+                .order("started_at", desc=True)
+                .limit(limit)
+                .execute()
+            )
+            data = resp.data or []
+            if not data and self._memory_backup.rl_evaluations:
+                return self._memory_backup.list_rl_evaluations(limit)
+            return data
+        except Exception as exc:
+            logger.error("[SupabaseRepository] list_rl_evaluations failed: %s", type(exc).__name__)
+            return self._memory_backup.list_rl_evaluations(limit)
+
+    def get_rl_evaluation(self, eval_id: str) -> Optional[Dict[str, Any]]:
+        """Retrieve full details of an evaluation report from Supabase."""
+        try:
+            resp = self.client.table("rl_evaluations").select("*").eq("id", eval_id).limit(1).execute()
+            if resp.data:
+                return resp.data[0]
+            return self._memory_backup.get_rl_evaluation(eval_id)
+        except Exception as exc:
+            logger.error("[SupabaseRepository] get_rl_evaluation failed: %s", type(exc).__name__)
+            return self._memory_backup.get_rl_evaluation(eval_id)
+
 
 # ── In-Memory Implementation ─────────────────────────────────────────────────
 
@@ -338,6 +502,8 @@ class InMemoryRepository(SimulationRepository):
         self.runs: Dict[str, Dict[str, Any]] = {}
         self.nodes: Dict[str, List[Dict[str, Any]]] = {}
         self.events: Dict[str, List[Dict[str, Any]]] = {}
+        self.rl_training_runs: Dict[str, Dict[str, Any]] = {}
+        self.rl_evaluations: Dict[str, Dict[str, Any]] = {}
 
     def create_run(self, run_id: str, started_at: str) -> bool:
         self.runs[run_id] = {
@@ -494,6 +660,92 @@ class InMemoryRepository(SimulationRepository):
             "nodes": self.nodes.get(run_id, []),
             "events": self.events.get(run_id, []),
         }
+
+    # ── RL Lifecycle Persistence (In-Memory) ──────────────────────────────────
+
+    def save_rl_training_run(self, data: Dict[str, Any]) -> bool:
+        run_id = str(data.get("id"))
+        self.rl_training_runs[run_id] = {
+            "id": run_id,
+            "algorithm": str(data.get("algorithm", "PPO (Proximal Policy Optimization)")),
+            "policy_type": str(data.get("policy_type", "MlpPolicy")),
+            "total_timesteps": int(data.get("total_timesteps", 0)),
+            "seed": int(data.get("seed", 42)),
+            "hyperparameters": data.get("hyperparameters") or {},
+            "training_progress": data.get("training_progress") or {},
+            "saved_artifact": str(data.get("saved_artifact", "ppo_defense.zip")),
+            "duration_seconds": float(data.get("duration_seconds", 0.0)) if data.get("duration_seconds") is not None else None,
+            "status": str(data.get("status", "completed")),
+            "error_message": data.get("error_message"),
+            "metadata": data.get("metadata") or {},
+            "started_at": data.get("started_at") or datetime.now(timezone.utc).isoformat(),
+            "completed_at": data.get("completed_at"),
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        return True
+
+    def list_rl_training_runs(self, limit: int = 20) -> List[Dict[str, Any]]:
+        sorted_runs = sorted(
+            self.rl_training_runs.values(),
+            key=lambda r: r.get("started_at", ""),
+            reverse=True,
+        )[:limit]
+        return list(sorted_runs)
+
+    def get_rl_training_run(self, run_id: str) -> Optional[Dict[str, Any]]:
+        return self.rl_training_runs.get(run_id)
+
+    def get_latest_rl_training_run(self) -> Optional[Dict[str, Any]]:
+        if not self.rl_training_runs:
+            return None
+        sorted_runs = sorted(
+            self.rl_training_runs.values(),
+            key=lambda r: r.get("started_at", ""),
+            reverse=True,
+        )
+        return sorted_runs[0]
+
+    def save_rl_evaluation(self, data: Dict[str, Any]) -> bool:
+        eval_id = str(data.get("id"))
+        eval_config = data.get("evaluation_config") or {}
+        self.rl_evaluations[eval_id] = {
+            "id": eval_id,
+            "training_run_id": str(data.get("training_run_id")) if data.get("training_run_id") else None,
+            "phase": str(data.get("phase", "Phase 4 — Fair Comparative Evaluation")),
+            "n_episodes": int(eval_config.get("n_episodes_per_defender") or data.get("n_episodes", 100)),
+            "evaluation_config": eval_config,
+            "comparison_table": data.get("comparison_table") or [],
+            "detailed_results": data.get("detailed_results") or {},
+            "rl_model_loaded": bool(data.get("rl_model_loaded", True)),
+            "rl_error": data.get("rl_error"),
+            "duration_seconds": float(data.get("duration_seconds", 0.0)) if data.get("duration_seconds") is not None else None,
+            "started_at": data.get("started_at") or datetime.now(timezone.utc).isoformat(),
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        return True
+
+    def list_rl_evaluations(self, limit: int = 20) -> List[Dict[str, Any]]:
+        sorted_evals = sorted(
+            self.rl_evaluations.values(),
+            key=lambda r: r.get("started_at", ""),
+            reverse=True,
+        )[:limit]
+        results = []
+        for e in sorted_evals:
+            results.append({
+                "id": e.get("id"),
+                "training_run_id": e.get("training_run_id"),
+                "phase": e.get("phase"),
+                "n_episodes": e.get("n_episodes"),
+                "evaluation_config": e.get("evaluation_config"),
+                "rl_model_loaded": e.get("rl_model_loaded"),
+                "duration_seconds": e.get("duration_seconds"),
+                "started_at": e.get("started_at"),
+            })
+        return results
+
+    def get_rl_evaluation(self, eval_id: str) -> Optional[Dict[str, Any]]:
+        return self.rl_evaluations.get(eval_id)
 
 
 # ── Global Repository Factory & Registry ──────────────────────────────────────
